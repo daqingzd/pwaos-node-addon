@@ -139,7 +139,7 @@ static napi_value GetCommandLine(napi_env env, napi_callback_info info) {
 using CreateInstanceArgsPair = std::pair<PWAOS_INSTANCE_HANDLE, pwaosPromiseData_tsfn*>;
 static void CallCreateInstanceCallback(pwaosResult, void* userData) {
   auto* args_pair = (CreateInstanceArgsPair*)userData;
-  napi_call_threadsafe_function(args_pair->second->tsfn, args_pair->first, napi_tsfn_blocking);
+  napi_call_threadsafe_function(args_pair->second->tsfn, args_pair, napi_tsfn_blocking);
   napi_release_threadsafe_function(args_pair->second->tsfn, napi_tsfn_release);
 }
 static void CreateInstance_CompleteCallback(napi_env env, napi_value js_cb, void* context, void* data) {
@@ -255,13 +255,11 @@ static napi_value CreateInstance(napi_env env, napi_callback_info info) {
   instanceCreateInfo.next = &callbackInfo;
 
   auto result = pwaos_createInstance(&instanceCreateInfo, &raw_p->first);
-  if (result != PWAOS_RESULT_SUCCESS) {
-    return nullptr;
-  }
-
   if (result == PWAOS_RESULT_PENDING) {
     p.release();
     return data.release()->promise;
+  } else if (result != PWAOS_RESULT_SUCCESS) {
+    return nullptr;
   }
 
   return GetOrCreateInstanceObj(env, raw_p->first);

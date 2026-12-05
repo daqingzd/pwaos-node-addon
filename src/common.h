@@ -189,7 +189,11 @@ struct pwaosPromiseData {
     if (p->result.val == PWAOS_RESULT_SUCCESS ||
         p->result.val == PWAOS_RESULT_PENDING) {
       napi_value result_val;
-      napi_create_int32(env, p->result.val, &result_val);
+      if (p->result.have_node_result) {
+          result_val = p->result.node_val;
+      } else {
+        napi_create_int32(env, p->result.val, &result_val);
+      }
       napi_resolve_deferred(env, p->deferred, result_val);
     } else {
       char msg[PWAOS_MAX_RESULT_NAME_SIZE];
