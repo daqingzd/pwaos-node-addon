@@ -32,9 +32,10 @@ window fails with:
 gyp ERR! find VS - found VC++ toolset: v142
 gyp ERR! find VS - missing any Windows SDK
 gyp ERR! find VS could not find a version of Visual Studio 2017 or newer to use
+```
 
 Fix: Run npm install from a Native Tools Command Prompt instead of a regular
-shell: 
+shell:
 
 ```text
 cd <your-project>
@@ -75,43 +76,123 @@ itself and, at require time:
 
 ## Usage
 
-The module's export surface IS the addon - there is no additional JS
-wrapper layer. Use the native API directly:
+The module's export surface IS the addon - no JS wrapper layer. Call the
+native API directly. See the API reference for exact signatures.
+
+For the app lifecycle there are two integration styles:
+
+- **`setCallback` (push)** - status changes are pushed to your callback from
+  the runtime's own thread as they happen. No polling; the JS thread stays
+  parked in the event loop and wakes only on a status change.
+- **`pollEvent` (pull)** - your code pulls events from the instance's queue
+  when it wants, yielding to the event loop between polls.
+
+Both examples open `https://www.pwaos.net` in an 800x600 window, wait for
+the app to exit, then tear down app \u2192 instance \u2192 runtime. Save as
+`index.js` (ESM - add `"type": "module"` to package.json), run
+`node index.js`.
+
+### 1) PollEvent version (sync mode)
 
 ```js
-const pwaos = require('@pwaos.net/runtime-client-api');
+import pwaos from '@pwaos.net/runtime-client-api';
 
-// The runtime executable path is already set (see above). Init:
+const APP_URL = 'https://www.pwaos.net';
+
+const nextEvent = async (instance) => {
+  for (let n = 0; ; ) {
+    const ev = instance.pollEvent();
+    if (ev) return ev;
+    await new Promise((r) => ((++n & 255) ? setImmediate(r) : setTimeout(r, 1)));
+  }
+};
+
 await pwaos.init();
 
-// One instance per process:
-const instance = pwaos.createInstance({
+const instance = await pwaos.createInstance({
   type: pwaos.PWAOS_TYPE_INSTANCE_CREATE_INFO,
   runtimeType: pwaos.runtimeTypePwa,
   serverUrl: 'http://localhost',
   dataPath: '',
 });
 
-// Pump events until the instance is working, then open apps.
-let ev;
-while (!(ev = instance.pollEvent())
-    || ev.type !== pwaos.PWAOS_TYPE_EVENT_DATA_INSTANCE_STATUS_CHANGED
-    || ev.status !== pwaos.Instance.instanceStatusWorking) { /* ... */ }
+let app;
+for (;;) {
+  const ev = await nextEvent(instance);
+  if (ev.type === pwaos.PWAOS_TYPE_EVENT_DATA_INSTANCE_STATUS_CHANGED) {
+    if (ev.status === pwaos.Instance.instanceStatusWorking)
+      app = instance.createPwa({
+        type: pwaos.PWAOS_TYPE_PWA_CREATE_INFO,
+        appType: pwaos.App.appTypePwa,
+        appUrl: APP_URL,
+        width: 800,
+        height: 600,
+      });
+    else if (ev.status === pwaos.Instance.instanceStatusUnavailable) break;
+  } else if (
+    ev.type === pwaos.PWAOS_TYPE_EVENT_DATA_APP_STATUS_CHANGED &&
+    ev.status === pwaos.App.appStatusStopping
+  ) break;
+}
 
-const app = instance.createPwa({
-  type: pwaos.PWAOS_TYPE_PWA_CREATE_INFO,
-  appType: pwaos.App.appTypePwa,
-  appUrl: 'https://example.com',
-  width: 800,
-  height: 600,
+if (app) instance.destroyPwa(app);
+pwaos.destroyInstance(instance);
+pwaos.shutDown();
+```
+
+### 2) setCallback version (async mode)
+
+```js
+import pwaos from '@pwaos.net/runtime-client-api';
+
+const APP_URL = 'https://www.pwaos.net';
+
+await pwaos.init();
+
+const instance = await pwaos.createInstance({
+  type: pwaos.PWAOS_TYPE_INSTANCE_CREATE_INFO,
+  runtimeType: pwaos.runtimeTypePwa,
+  serverUrl: 'http://localhost',
+  dataPath: '',
 });
 
-// Exercise the App surface:
-app.executeJavaScript('1+1');
-app.setFPS(60);
-app.setBounds({ type: pwaos.PWAOS_TYPE_WINDOW_BOUNDS_INFO,
-                x: 0, y: 0, width: 400, height: 300 });
-console.log(app.getDensity(), app.getBounds());
+let app;
+try {
+  // Status changes are PUSHED to the callback from the runtime's own
+  // thread through an N-API threadsafe function - no polling loop, the
+  // JS thread only wakes when there is work.
+  await new Promise((resolve, reject) => {
+    instance.setCallback((status) => {
+      if (status === pwaos.Instance.instanceStatusWorking) resolve();
+      else if (status === pwaos.Instance.instanceStatusUnavailable)
+        reject(new Error('instanceStatusUnavailable'));
+    }, null);
+  });
+
+  // Create the app on the main flow once the instance is working
+  // (do not call createPwa from inside the callback).
+  app = instance.createPwa({
+    type: pwaos.PWAOS_TYPE_PWA_CREATE_INFO,
+    appType: pwaos.App.appTypePwa,
+    appUrl: APP_URL,
+    width: 800,
+    height: 600,
+  });
+
+  // appStatusStopping is pushed too: the application exited
+  // (e.g. its window was closed). Until then this await parks the
+  // program at zero CPU cost.
+  await new Promise((resolve) => {
+    app.setCallback((status) => {
+      if (status === pwaos.App.appStatusStopping) resolve();
+    }, null);
+  });
+} finally {
+  // Clean teardown: app -> instance -> runtime.
+  if (app) instance.destroyPwa(app);
+  pwaos.destroyInstance(instance);
+  pwaos.shutDown();
+}
 ```
 
 ## Documentation

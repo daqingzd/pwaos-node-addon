@@ -57,7 +57,7 @@ static void CallAppStatusCallback(napi_env env, napi_value js_cb, void* context,
   // 如果有 userData，还需要取出
   napi_value user_data;
   AppCallbackContext* ctx = (AppCallbackContext*)context;
-  napi_value args[2];
+  napi_value args[2] = {arg, nullptr};
   size_t argc = 1;
   if (napi_ok == napi_get_reference_value(env, ctx->user_data_ref, &user_data)) {
     args[1] = user_data;

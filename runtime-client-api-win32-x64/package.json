@@ -1,6 +1,6 @@
 {
   "name": "@pwaos.net/runtime-client-api-win32-x64",
-  "version": "0.2.10",
+  "version": "0.2.11",
   "description": "Prebuilt native addon for @pwaos.net/runtime-client-api on Windows x64. Installed automatically as an optional dependency; used when the install-time node-gyp build fails.",
   "engines": {
     "node": ">=18"
