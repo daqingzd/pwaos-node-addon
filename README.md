@@ -245,14 +245,20 @@ binaries by platform.
 
 `@pwaos.net/runtime-client-api` declares its prebuilt fallback packages
 (`@pwaos.net/runtime-client-api-<platform>-<arch>`) as `optionalDependencies`
-with a caret range (`^0.2.1`), so an install always resolves the **latest
-published** prebuilt for the platform — the same rule used between
-`@pwaos.net/runtime` and `@pwaos.net/runtime-<platform>-<arch>`.
+with a caret range (`^0.2.1`), so an install resolves the **latest published
+prebuilt within that minor range** (currently the newest `0.2.x`) - the same
+rule used between `@pwaos.net/runtime` and `@pwaos.net/runtime-<platform>-<arch>`.
 
 A prebuilt package's version is always **greater than** the
-`@pwaos.net/runtime-client-api` version it was seeded from: the addon is
-captured from a consumer-style build *after* the client is published, then
-released as a new prebuilt version.
+`@pwaos.net/runtime-client-api` version it was built from: the addon is
+built in the client package and copied into the prebuilt package's
+`prebuilds/<os>/<arch>/` by `scripts/build-prebuilt-pkg.cjs`
+(`npm run build` inside the prebuilt package dir), then released as a
+new prebuilt version.
+
+Because the range is caret, the newest prebuilt in the same minor is
+treated as ABI-compatible with any client in that minor; moving to a new
+minor requires publishing a new client with an updated range.
 
 ## License
 

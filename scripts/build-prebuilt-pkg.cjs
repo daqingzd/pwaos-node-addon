@@ -1,38 +1,37 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * build-prebuilt-pkg.cjs - fill a @pwaos.net/runtime-client-api-<plat>-<arch>
- * prebuilt package from the client package's prebuilds store. Lives in
- * the CLIENT package (this file is only used by the runtime-client-api
- * package family).
+ * build-prebuilt-pkg.cjs - build the native addon in the CLIENT package
+ * (@pwaos.net/runtime-client-api) and copy it into a
+ * @pwaos.net/runtime-client-api-<plat>-<arch> prebuilt package payload.
+ * Lives in the CLIENT package (this file is only used by the
+ * runtime-client-api package family).
  *
- * Addon flow (2026-11-26):
- *   1. @pwaos.net/runtime-client-api is published; its install script
- *      builds the addon from src/ (node-gyp).
- *   2. AFTER publishing, the addon built by that consumer-style flow is
- *      captured into the client package store:
- *          <client>/prebuilds/<os>/<arch>/pwaos_addon.node
- *      (--seed below automates the capture)
- *   3. This script copies the store into the prebuilt package payload
- *      (<pkg>/prebuilds/<os>/<arch>/pwaos_addon.node), which is packed and
- *      published as the install-time fallback addon.
+ * Flow (2026-12-06):
+ *   1. Build the addon in the client package itself (node-gyp configure +
+ *      build against the platform package's include/ + lib/, same SDK a
+ *      consumer install resolves). PWAOS_SDK_DIR is stripped from the
+ *      environment first: a stale shell value pointing at an older SDK
+ *      tree would link the addon against mismatched headers/libs (the
+ *      OnDisconnected version-mismatch hazard).
+ *   2. Copy the built addon into the prebuilt package payload
+ *      (<pkg>/prebuilds/<os>/<arch>/pwaos_addon.node) and give it a
+ *      portable RUNPATH, so it is packed and published as the
+ *      install-time fallback addon.
  *
  * Usage (from the client package dir):
  *   node scripts/build-prebuilt-pkg.cjs <prebuilt-pkg-dir>
- *       copy the store into the prebuilt package (no build step).
- *       e.g. npm run build:prebuilt  (wired in package.json)
- *   node scripts/build-prebuilt-pkg.cjs --seed
- *       capture the addon into the store: packs the client tarball,
- *       installs it into a temp dir, builds it there the way a consumer
- *       install would, and copies the produced addon into the store.
+ *       e.g. npm run build:prebuilt   (wired in package.json)
  *
  * The addon is ABI-compatible with Node >= 18 (N-API), so a single
  * binary per platform-arch is enough (no per-Node-version split).
+ * Cross-platform payloads (e.g. the win32 packages) must be built on a
+ * machine of that platform - this script refuses a host/payload
+ * mismatch rather than shipping a foreign-ABI binary.
  */
 
 const { spawnSync } = require('child_process');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 
 // This script lives IN the client package: <client>/scripts/.
@@ -50,6 +49,22 @@ function run(cmd, args, opts) {
     if (res.status !== 0) {
         fail(`${cmd} ${args.join(' ')} failed (exit ${res.status})`);
     }
+}
+
+/**
+ * node-gyp executable for the addon build. Preference order:
+ *   1. the client's own devDependency install (node_modules/.bin) -
+ *      this is also what npm lifecycle scripts put on PATH;
+ *   2. the hoisted monorepo install;
+ *   3. whatever `node-gyp` is on PATH (global install).
+ */
+function gypCommand() {
+    const bin = process.platform === 'win32' ? 'node-gyp.cmd' : 'node-gyp';
+    for (const base of [CLIENT, ROOT]) {
+        const candidate = path.join(base, 'node_modules', '.bin', bin);
+        if (fs.existsSync(candidate)) return candidate;
+    }
+    return bin; // PATH lookup
 }
 
 /**
@@ -105,63 +120,9 @@ function osArchFromSuffix(suffix) {
     return [osName, arch];
 }
 
-/** Seed the store from a consumer-style build of the client tarball. */
-function seed() {
-    // 1. Pack the client (tarball == publish upload).
-    const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'pwaos-seed-'));
-    run('npm', ['pack', CLIENT, '--pack-destination', dest]);
-    const tarball = fs.readdirSync(dest).find((f) => f.endsWith('.tgz'));
-    if (!tarball) fail('npm pack produced no tarball');
-
-    // 2. Consumer-style install WITHOUT lifecycle scripts (fast: skips
-    //    the platform payload download), then build the addon against
-    //    the monorepo platform package - the same SDK a consumer gets.
-    //    In real post-publish use the same capture works with a full
-    //    install (scripts on) of the published version.
-    const prefix = fs.mkdtempSync(path.join(os.tmpdir(), 'pwaos-seed-inst-'));
-    const env = { ...process.env };
-    delete env.PWAOS_SDK_DIR; // stale-shell guard (skill note)
-    // Build against the monorepo platform payload package for this host
-    // (same SDK a consumer install resolves). Platform packages are
-    // NESTED inside packages/runtime/ (2026-11-27).
-    const hostPkg = process.platform === 'win32'
-        ? (process.arch === 'x64' ? 'runtime-win32-x64' : 'runtime-win32-x86')
-        : 'runtime-linux-x64';
-    env.PWAOS_SDK_DIR = path.join(ROOT, 'packages', 'runtime', hostPkg);
-    run('npm', ['install', '--prefix', prefix, '--ignore-scripts',
-        '--omit=optional', '--no-audit', '--no-fund',
-        path.join(dest, tarball)], { env });
-    const instPkg = path.join(prefix, 'node_modules',
-        '@pwaos.net', 'runtime-client-api');
-    // node-gyp was installed into the temp prefix as a dependency of
-    // the client - invoke it from that prefix's .bin, not PATH.
-    const gypBin = path.join(prefix, 'node_modules', '.bin',
-        process.platform === 'win32' ? 'node-gyp.cmd' : 'node-gyp');
-    run(gypBin, ['rebuild'], {
-        cwd: instPkg, env, shell: process.platform === 'win32',
-    });
-
-    // 3. Capture the built addon into the store.
-    const built = path.join(instPkg, 'build', 'Release', 'pwaos_addon.node');
-    if (!fs.existsSync(built)) fail(`no addon produced at ${built}`);
-    const store = path.join(CLIENT, 'prebuilds',
-        process.platform, process.arch);
-    fs.mkdirSync(store, { recursive: true });
-    fs.copyFileSync(built, path.join(store, 'pwaos_addon.node'));
-    process.stdout.write(
-        `build-prebuilt-pkg: seeded ` +
-        `${path.relative(ROOT, path.join(store, 'pwaos_addon.node'))}\n`);
-}
-
 function main() {
-    const args = process.argv.slice(2);
-    if (args.includes('--seed')) {
-        seed();
-        return;
-    }
-
     const pkgDir = path.resolve(process.cwd(),
-        args[0] || fail('missing <package-dir> argument'));
+        process.argv[2] || fail('missing <package-dir> argument'));
     if (!fs.existsSync(path.join(pkgDir, 'package.json'))) {
         fail(`not a package dir: ${pkgDir}`);
     }
@@ -170,44 +131,48 @@ function main() {
     if (!m) fail(`unexpected package name: ${pkg.name}`);
     const [osName, arch] = osArchFromSuffix(m[1]);
 
-    // Addon source: the client package's prebuilds store, resolved
-    // relative to the package dir. The npm files entry cannot point
-    // outside the package root, so the store is located by probing
-    // (first match wins):
-    //   1. the ../ files entry, when present (legacy sibling layout);
-    //   2. nested layout (2026-11-27): the package lives INSIDE the
-    //      client, so the store is exactly ../prebuilds/<os>/<arch>/;
-    //   3. legacy sibling layout fallback: ../runtime-client-api/.
-    const filesEntry = (pkg.files || []).find((f) =>
-        f.endsWith('pwaos_addon.node') && f.startsWith('..'));
-    const store = [
-        filesEntry,
-        path.join('..', 'prebuilds', osName, arch, 'pwaos_addon.node'),
-        path.join('..', 'runtime-client-api', 'prebuilds',
-            osName, arch, 'pwaos_addon.node'),
-    ].filter(Boolean).map((c) => path.resolve(pkgDir, c))
-        .find((p) => fs.existsSync(p));
-    if (!store) {
-        fail(`store addon missing: ${store}\n` +
-            '  run "node scripts/build-prebuilt-pkg.cjs --seed" AFTER ' +
-            'publishing @pwaos.net/runtime-client-api');
+    // The addon is built on THIS host; refuse a host/payload mismatch
+    // instead of shipping a foreign-ABI binary (win32 payloads must be
+    // built on Windows).
+    if (osName !== process.platform) {
+        fail(`package ${pkg.name} is for ${osName} but this host is ` +
+            `${process.platform} - build it on a ${osName} machine`);
     }
 
-    // npm files entries cannot point outside the package root (verified:
-    // they are silently dropped from the tarball), so the payload is
-    // vendored INTO the package at this step and shipped from
-    // prebuilds/<os>/<arch>/.
+    // 1. Build the addon in the client package. PWAOS_SDK_DIR is
+    //    stripped: a stale shell value pointing at an older SDK tree
+    //    overrides SDK resolution and links the addon against
+    //    mismatched headers/libs (version-mismatch hazard). resolve-sdk
+    //    then finds the monorepo platform package - the same SDK a
+    //    consumer install resolves.
+    const env = { ...process.env };
+    delete env.PWAOS_SDK_DIR;
+    const gyp = gypCommand();
+    run(gyp, ['configure'], { cwd: CLIENT, env,
+        shell: process.platform === 'win32' });
+    run(gyp, ['build'], { cwd: CLIENT, env,
+        shell: process.platform === 'win32' });
+
+    const built = path.join(CLIENT, 'build', 'Release', 'pwaos_addon.node');
+    if (!fs.existsSync(built)) {
+        fail(`client addon build produced no ${built}`);
+    }
+
+    // 2. Copy the built addon into the prebuilt package payload. npm
+    //    files entries cannot point outside the package root (verified:
+    //    they are silently dropped from the tarball), so the payload is
+    //    vendored INTO the package and shipped from prebuilds/<os>/<arch>/.
     const dest = path.join(pkgDir, 'prebuilds', osName, arch,
         'pwaos_addon.node');
     fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.copyFileSync(store, dest);
+    fs.copyFileSync(built, dest);
     // Portable RUNPATH so the fallback loads without depending on the
     // build machine's absolute paths (see fixRunpath above).
     fixRunpath(dest, m[1]);
     process.stdout.write(
         `build-prebuilt-pkg: installed ${path.relative(ROOT, dest)} ` +
         `(${fs.statSync(dest).size} bytes, source ` +
-        `${path.relative(ROOT, store)})\n`);
+        `${path.relative(ROOT, built)})\n`);
 }
 
 main();

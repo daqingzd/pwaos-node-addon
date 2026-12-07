@@ -9,9 +9,8 @@
  *     @pwaos.net/runtime-client-api-<platform>-<arch>
  *
  * (e.g. @pwaos.net/runtime-client-api-linux-x64), each carrying
- * prebuilds/<os>/<arch>/pwaos_addon.node. The payload is captured from
- * a consumer-style build of the published client (see
- * scripts/build-prebuilt-pkg.cjs --seed) AFTER the client is published.
+ * prebuilds/<os>/<arch>/pwaos_addon.node. The payload is built in the
+ * client package and copied in by scripts/build-prebuilt-pkg.cjs.
  * npm's os/cpu fields on those packages make them install ONLY on
  * matching machines; they are declared as optionalDependencies of
  * @pwaos.net/runtime-client-api, so a node-gyp failure at install time
