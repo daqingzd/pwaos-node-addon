@@ -1,9 +1,9 @@
 {
   "name": "@pwaos.net/runtime-client-api-linux-x64",
-  "version": "0.2.11",
+  "version": "0.2.13",
   "description": "Prebuilt native addon for @pwaos.net/runtime-client-api on Linux x64. Installed automatically as an optional dependency; used when the install-time node-gyp build fails.",
   "engines": {
-    "node": ">=18"
+    "node": ">=16"
   },
   "homepage": "https://www.pwaos.net/api",
   "author": {
