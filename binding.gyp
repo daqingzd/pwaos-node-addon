@@ -3,10 +3,11 @@
     {
       "target_name": "pwaos_addon",
       # Sources live in this repo's src/ (upstream pwaos-node-addon C++
-      # client). Client-side build fixes live here in binding.gyp: the
+      # Client-side build fixes live here in binding.gyp: the
       # upstream sources use std::unique_ptr/make_unique without <memory>
-      # and are built with C++20 upstream, so the include/standard are
-      # forced below. The same relative paths work in the monorepo
+      # and are built with C++20 upstream, so the <memory> include is
+      # forced below (the sources compile as C++17 - no C++20 features
+      # used). The same relative paths work in the monorepo
       # submodule checkout and in the published npm tarball.
       "sources": [
         "src/addon_main.cc",
@@ -48,7 +49,7 @@
           # and is built with C++20 upstream. Force the include here so the
           # client package compiles the untouched upstream sources.
           "cflags_cc+": [
-            "-std=c++20",
+            "-std=c++17",
             "-include", "memory"
           ]
         }],
@@ -64,7 +65,7 @@
           ],
           "msvs_settings": {
             "VCCLCompilerTool": {
-              "AdditionalOptions": ["/std:c++20", "/utf-8"],
+              "AdditionalOptions": ["/std:c++17", "/utf-8"],
               "ForcedIncludeFiles": ["memory"]
             }
           },
