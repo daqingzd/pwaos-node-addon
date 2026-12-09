@@ -11,6 +11,8 @@ configures the dynamic-library search path, loads the native addon, and resolves
 ## Installation
 
 ```sh
+npm init -y
+npm pkg set type=module
 npm install @pwaos.net/runtime-client-api
 ```
 
