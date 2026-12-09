@@ -53,7 +53,7 @@ installed Windows SDK automatically.
 | Linux   | x64                           | \u2705     |
 | Windows | x64 (x86 runtime via WOW64)   | \u2705     |
 
-> Requires Node.js >= 16.
+> Requires Node.js >= 16.12.0.
 
 **Support:** For questions or to request the SDK for other platforms or CPU
 architectures, please contact [daqingzd@pwaos.net](mailto:daqingzd@pwaos.net).

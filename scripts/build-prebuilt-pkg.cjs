@@ -23,7 +23,7 @@
  *   node scripts/build-prebuilt-pkg.cjs <prebuilt-pkg-dir>
  *       e.g. npm run build:prebuilt   (wired in package.json)
  *
- * The addon is ABI-compatible with Node >= 16 (N-API), so a single
+ * The addon is ABI-compatible with Node >= 16.12 (N-API), so a single
  * binary per platform-arch is enough (no per-Node-version split).
  * Cross-platform payloads (e.g. the win32 packages) must be built on a
  * machine of that platform - this script refuses a host/payload
