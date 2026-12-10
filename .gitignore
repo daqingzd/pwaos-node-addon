@@ -36,7 +36,7 @@ bower_components
 
 # Compiled binary addons (https://nodejs.org/api/addons.html)
 build/
-runtime-client-api-*-x64/prebuilds/
+runtime-client-api-*/prebuilds/
 
 # Dependency directories
 node_modules/
