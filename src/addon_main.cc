@@ -65,12 +65,11 @@ napi_value InitPwaos(napi_env env, napi_callback_info info) {
     return nullptr;
   }
 
-  pwaosAsyncCallbackInfo callbackInfo = {
-    .type = PWAOS_TYPE_ASYNC_CALLBACK_INFO,
-    .next = nullptr,
-    .callback = CallPwaosCallback,
-    .userData = data.get(),
-  };
+  pwaosAsyncCallbackInfo callbackInfo = {};
+  callbackInfo.type     = PWAOS_TYPE_ASYNC_CALLBACK_INFO;
+  callbackInfo.next     = nullptr;
+  callbackInfo.callback = CallPwaosCallback;
+  callbackInfo.userData = data.get();
   // Zero-init ({}): the header may carry fields this code does not set
   // (e.g. connection_timeout) - they must be deterministic (getBounds class).
   pwaosInitializeInfo initializeInfo{};
@@ -246,12 +245,11 @@ static napi_value CreateInstance(napi_env env, napi_callback_info info) {
   }
   auto* raw_p = p.get();
 
-  pwaosAsyncCallbackInfo callbackInfo = {
-    .type = PWAOS_TYPE_ASYNC_CALLBACK_INFO,
-    .next = nullptr,
-    .callback = CallCreateInstanceCallback,
-    .userData = raw_p,
-  };
+  pwaosAsyncCallbackInfo callbackInfo = {};
+  callbackInfo.type     = PWAOS_TYPE_ASYNC_CALLBACK_INFO;
+  callbackInfo.next     = nullptr;
+  callbackInfo.callback = CallCreateInstanceCallback;
+  callbackInfo.userData = raw_p;
   instanceCreateInfo.next = &callbackInfo;
 
   auto result = pwaos_createInstance(&instanceCreateInfo, &raw_p->first);

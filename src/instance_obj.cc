@@ -207,14 +207,13 @@ static napi_value InstanceCreateObjectInterface(napi_env env, napi_callback_info
     return nullptr;
   }
 
-  pwaosObjectInterfaceCreateInfo c_info = {
-      .type = PWAOS_TYPE_OBJECT_INTERFACE_CREATE_INFO,
-      .next = NULL,
-      .constructor = NULL,
-      .constructorUserData = NULL,
-      .destructor = NULL,
-      .destructorUserData = NULL,
-  };
+  pwaosObjectInterfaceCreateInfo c_info = {};
+  c_info.type                = PWAOS_TYPE_OBJECT_INTERFACE_CREATE_INFO;
+  c_info.next                = NULL;
+  c_info.constructor         = NULL;
+  c_info.constructorUserData = NULL;
+  c_info.destructor          = NULL;
+  c_info.destructorUserData  = NULL;
 
   napi_value constructor_val;
   std::unique_ptr<InstanceCallbackContext> constructor_ctx;
