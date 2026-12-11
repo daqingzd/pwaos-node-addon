@@ -28,11 +28,47 @@ const assert = require('assert');
 // CLI demo (open a URL in the runtime browser) instead of the test suite.
 // ---------------------------------------------------------------------------
 
+// Default runtime directory for the CLI demo. Checked in order:
+//   1. Monorepo checkout layout (client dev):
+//      <client>/../../runtime/runtime-<platform>-<arch>/runtime
+//   2. Consumer install layout: the platform runtime package resolved by
+//      walking node_modules upwards from this package (mirrors what the
+//      package itself does at require time for PWAOS_RUNTIME_PATH).
+//      Keeps `node test/test.cjs` working in a plain npm install.
+function demoRuntimeDefault() {
+    const path = require('path');
+    const fs = require('fs');
+    const binary = process.platform === 'win32' ? 'pwaos_server.exe' : 'pwaos_server';
+    const suffix = process.platform === 'linux' && process.arch === 'x64'
+        ? 'linux-x64'
+        : (process.platform === 'win32'
+            ? (process.arch === 'ia32' ? 'win32-x86' : 'win32-x64')
+            : null);
+    if (suffix) {
+        const monorepo = path.join(
+            __dirname, '..', '..', 'runtime', `runtime-${suffix}`, 'runtime');
+        if (fs.existsSync(path.join(monorepo, binary))) return monorepo;
+
+        let dir = __dirname;
+        while (true) {
+            const candidate = path.join(
+                dir, 'node_modules', `@pwaos.net/runtime-${suffix}`, 'runtime');
+            if (fs.existsSync(path.join(candidate, binary))) return candidate;
+            const parent = path.dirname(dir);
+            if (parent === dir) break;
+            dir = parent;
+        }
+    }
+    // Nothing found - keep the monorepo path so the "not found" error
+    // below stays meaningful for a bare checkout.
+    return path.join(__dirname, '..', '..', 'runtime',
+        `runtime-${suffix || 'linux-x64'}`, 'runtime');
+}
+
 const DEFAULTS = {
     addon: require('path').join(
         __dirname, '..', 'build', 'Release', 'pwaos_addon.node'),
-    runtime: require('path').join(
-        __dirname, '..', '..', 'runtime', 'runtime-linux-x64', 'runtime'),
+    runtime: demoRuntimeDefault(),
     url: 'https://www.pwaos.net',
 };
 
