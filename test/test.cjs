@@ -28,53 +28,16 @@ const assert = require('assert');
 // CLI demo (open a URL in the runtime browser) instead of the test suite.
 // ---------------------------------------------------------------------------
 
-// Default runtime directory for the CLI demo. Checked in order:
-//   1. Monorepo checkout layout (client dev):
-//      <client>/../../runtime/runtime-<platform>-<arch>/runtime
-//   2. Consumer install layout: the platform runtime package resolved by
-//      walking node_modules upwards from this package (mirrors what the
-//      package itself does at require time for PWAOS_RUNTIME_PATH).
-//      Keeps `node test/test.cjs` working in a plain npm install.
-function demoRuntimeDefault() {
-    const path = require('path');
-    const fs = require('fs');
-    const binary = process.platform === 'win32' ? 'pwaos_server.exe' : 'pwaos_server';
-    const suffix = process.platform === 'linux' && process.arch === 'x64'
-        ? 'linux-x64'
-        : (process.platform === 'win32'
-            ? (process.arch === 'ia32' ? 'win32-x86' : 'win32-x64')
-            : null);
-    if (suffix) {
-        const monorepo = path.join(
-            __dirname, '..', '..', 'runtime', `runtime-${suffix}`, 'runtime');
-        if (fs.existsSync(path.join(monorepo, binary))) return monorepo;
-
-        let dir = __dirname;
-        while (true) {
-            const candidate = path.join(
-                dir, 'node_modules', `@pwaos.net/runtime-${suffix}`, 'runtime');
-            if (fs.existsSync(path.join(candidate, binary))) return candidate;
-            const parent = path.dirname(dir);
-            if (parent === dir) break;
-            dir = parent;
-        }
-    }
-    // Nothing found - keep the monorepo path so the "not found" error
-    // below stays meaningful for a bare checkout.
-    return path.join(__dirname, '..', '..', 'runtime',
-        `runtime-${suffix || 'linux-x64'}`, 'runtime');
-}
-
 const DEFAULTS = {
     addon: require('path').join(
         __dirname, '..', 'build', 'Release', 'pwaos_addon.node'),
-    runtime: demoRuntimeDefault(),
     url: 'https://www.pwaos.net',
 };
 
 const isUrlLike = (s) => /^[a-z][a-z0-9+.-]*:\/\//i.test(s) || /^about:/i.test(s);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (msg) => console.log(`[pwaos] ${msg}`);
+const warn = (msg) => console.error(`[pwaos] ⚠ ${msg}`);
 const err = (msg) => console.error(`[pwaos] ❌ ${msg}`);
 
 function printUsage() {
@@ -86,8 +49,12 @@ Usage:
 Options (demo mode):
   -a, --addon <path>     Path to pwaos_addon.node
                          (env PWAOS_ADDON_PATH, default "${DEFAULTS.addon}")
-  -r, --runtime <path>   Path to runtime directory
-                         (env PWAOS_RUNTIME_EXEC, default "${DEFAULTS.runtime}")
+  -r, --runtime <path>   Runtime directory override; when omitted the
+                         directory bound by the package at require time
+                         (PWAOS_RUNTIME_PATH - resolved from the local
+                         build's SDK or the installed platform runtime
+                         package) is used as-is
+                         (env PWAOS_RUNTIME_EXEC)
   -u, --url <url>        URL to open (env PWAOS_URL)
   -h, --help             Show this help
 
@@ -122,7 +89,7 @@ function parseArgs(argv) {
 
     // Environment variables and defaults.
     opts.addon   = opts.addon   || process.env.PWAOS_ADDON_PATH   || DEFAULTS.addon;
-    opts.runtime = opts.runtime || process.env.PWAOS_RUNTIME_EXEC || DEFAULTS.runtime;
+    opts.runtime = opts.runtime || process.env.PWAOS_RUNTIME_EXEC || null;
     opts.url     = opts.url     || process.env.PWAOS_URL          || DEFAULTS.url;
 
     return opts;
@@ -135,24 +102,50 @@ async function runDemo() {
     const fs = require('fs');
     const opts = parseArgs(process.argv.slice(2));
 
-    const runtimeAbsolute = path.resolve(__dirname, opts.runtime);
-
-    if (!fs.existsSync(runtimeAbsolute)) {
-        err(`Runtime directory not found: ${runtimeAbsolute}`);
-        process.exit(1);
-    }
-
-    log(`Runtime : ${runtimeAbsolute}`);
     log(`URL     : ${opts.url}`);
+
+    // Early existence check for an explicit runtime path: a typo in -r
+    // surfaces as a clear "not found" error before anything loads. The
+    // addon's own validation below still guards the deeper semantics
+    // (directory exists but is not a valid runtime dir).
+    if (opts.runtime) {
+        const runtimeAbsolute = path.resolve(__dirname, opts.runtime);
+        if (!fs.existsSync(runtimeAbsolute)) {
+            err(`Runtime directory not found: ${runtimeAbsolute}`);
+            process.exit(1);
+        }
+    }
 
     let pwaos;
     try {
-        // Public interface: the package resolves its own addon and binds
-        // the runtime directory at require time.
+        // Public interface: requiring the package loads the addon (local
+        // build or the prebuilt runtime-client-api-<platform>-<arch>)
+        // AND binds the runtime directory at require time
+        // (pwaos_setRuntimeExecutablePath, exported as
+        // PWAOS_RUNTIME_PATH).
         pwaos = require('@pwaos.net/runtime-client-api');
     } catch (e) {
         err(`Failed to load @pwaos.net/runtime-client-api: ${e.message}`);
         process.exit(1);
+    }
+
+    // Explicit user override wins over the require-time binding: the path
+    // is passed to the addon AS GIVEN (no rewriting/locating here) and the
+    // addon itself validates it. When the runtime dir is wrong the setter
+    // returns non-zero - print that error and fall back to the
+    // require-time binding so the demo still runs.
+    if (opts.runtime) {
+        const requested = require('path').resolve(opts.runtime);
+        const rc = pwaos.setRuntimeExecutablePath(requested);
+        if (rc !== 0) {
+            err(`Runtime dir wrong: setRuntimeExecutablePath(${requested}) ` +
+                `rejected: ${pwaos.resultToString(rc)} (code ${rc})`);
+            process.exit(1);
+        } else {
+            log(`Runtime : ${requested} (explicit)`);
+        }
+    } else {
+        log(`Runtime : ${process.env.PWAOS_RUNTIME_PATH} (require-time binding)`);
     }
 
     let currentInstance = null;
@@ -182,8 +175,6 @@ async function runDemo() {
 
     process.on('SIGINT',  () => { log('SIGINT received.');  shutdown(0); });
     process.on('SIGTERM', () => { log('SIGTERM received.'); shutdown(0); });
-
-    pwaos.setRuntimeExecutablePath(runtimeAbsolute);
 
     try {
         pwaos.init().then(function (result) {
